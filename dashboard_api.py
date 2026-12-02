@@ -72,7 +72,7 @@ def build(data_dir):
                for m, s in sorted(months.items())]
     momentum = read_json(os.path.join(data_dir, "momentum.json"))
     if momentum is not None:
-        momentum["trades"] = read_csv(os.path.join(data_dir, "momentum_trades.csv"))[-200:]
+        momentum["trades"] = read_csv(os.path.join(data_dir, "momentum_trades.csv"))   # all: the profit book sums every sell
     gold = read_json(os.path.join(data_dir, "gold.json"))
     if gold is not None:
         gold["trades"] = read_csv(os.path.join(data_dir, "gold_trades.csv"))[-50:]

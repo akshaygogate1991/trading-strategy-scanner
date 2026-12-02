@@ -369,6 +369,7 @@ function renderMomentum() {
       m.holdings.map((h) => `<tr><td class="l">${esc(h.ticker)}</td><td>${h.qty}</td><td>${h.entry_day}</td><td>${px.format(h.entry_px)}</td><td>${px.format(h.last_px)}</td><td>₹${inr.format(h.value)}</td><td class="${cls(h.pnl)}">${money(h.pnl)}</td><td class="${cls(h.pnl_pct)}">${pct(h.pnl_pct)}</td><td class="${cls(h.day_pnl)}">${h.day_pnl == null ? "–" : money(h.day_pnl)}</td><td class="${cls(h.day_pct)}">${pct(h.day_pct)}</td></tr>`).join("") +
       `<tr><th class="l">Total</th><th></th><th></th><th></th><th></th><th>₹${inr.format(m.holdings.reduce((a, h) => a + h.value, 0))}</th><th class="${cls(holdPnl)}">${money(holdPnl)}</th><th class="${cls(holdPnl)}">${pct(holdCost ? holdPnl / holdCost * 100 : null)}</th><th class="${cls(m.day_pnl)}">${m.day_pnl == null ? "–" : money(m.day_pnl)}</th><th class="${cls(m.day_pct)}">${pct(m.day_pct)}</th></tr></table></div>`
     : `<div class="empty">No stocks held.</div>`;
+  html += profitBookHtml(m, holdPnl, holdCost, pct);
   if (m.months.length) {
     html += `<h2 style="margin-top:16px">Month by month</h2><div class="scroll"><table><tr><th>Month</th><th>Portfolio</th><th>Nifty 50</th><th>Difference</th><th>Value at month end</th></tr>` +
       [...m.months].reverse().map((r) => { const diff = r.nifty_pct == null ? null : r.ret_pct - r.nifty_pct;
@@ -385,6 +386,32 @@ function renderMomentum() {
   html += `<p class="sub" style="margin:10px 0 0">${esc(m.rule)} Backtest: about 26% a year but falls of up to 34%, and the edge was only clear from 2020. Paper tracking only.</p>`;
   box.innerHTML = html;
 }
+// Profit book: booked profit from stocks already sold + open profit on stocks still held = total since start.
+// Every number already includes buy/sell charges, so booked + open equals the "Total profit / loss" tile.
+function profitBookHtml(m, holdPnl, holdCost, pct) {
+  const all = m.trades || [];
+  const sells = all.filter((t) => t.side === "SELL" && t.pnl !== "");
+  const booked = sells.reduce((a, t) => a + +t.pnl, 0);
+  const soldCost = sells.reduce((a, t) => a + +t.qty * +t.entry_px, 0);
+  const charges = all.reduce((a, t) => a + +t.charges, 0);
+  const wins = sells.filter((t) => +t.pnl > 0).length;
+  const row = (label, v, p, note) => `<tr><td class="l">${label}</td><td class="${cls(v)}">${money(v)}</td><td class="${cls(p)}">${pct(p)}</td><td class="l sub">${note}</td></tr>`;
+  let html = `<h2 style="margin-top:16px">Profit book (since ${m.start})</h2><div class="scroll"><table>` +
+    `<tr><th class="l">Part</th><th>₹</th><th>%</th><th class="l">What it is</th></tr>` +
+    row("Booked profit", booked, soldCost ? booked / soldCost * 100 : null,
+        `${sells.length} stocks sold at rebalances${sells.length ? `, ${wins} with a profit` : ""}; % of what they cost`) +
+    row("Open profit", holdPnl, holdCost ? holdPnl / holdCost * 100 : null, `${m.holdings.length} stocks still held, not sold yet; % of what they cost`) +
+    `<tr><th class="l">Total since start</th><th class="${cls(m.total_pnl)}">${money(m.total_pnl)}</th><th class="${cls(m.total_pct)}">${pct(m.total_pct)}</th>` +
+    `<th class="l sub">on ₹${inr.format(m.capital)}${m.nifty_pct == null ? "" : ` · Nifty ${pct(m.nifty_pct)}`} · charges paid ₹${inr.format(charges)}</th></tr></table></div>`;
+  if (sells.length) {
+    html += `<details style="margin-top:8px"><summary class="sub">Stocks sold (${sells.length})</summary><div class="scroll"><table><tr><th class="l">Stock</th><th>Bought on</th><th>Sold on</th><th>Qty</th><th>Buy price</th><th>Sell price</th><th>Booked P&amp;L</th><th>%</th></tr>` +
+      sells.slice().reverse().map((t) => { const p = +t.qty * +t.entry_px ? +t.pnl / (+t.qty * +t.entry_px) * 100 : null;
+        return `<tr><td class="l">${esc(t.ticker)}</td><td>${t.entry_day}</td><td>${t.day}</td><td>${t.qty}</td><td>${px.format(+t.entry_px)}</td><td>${px.format(+t.price)}</td><td class="${cls(+t.pnl)}">${money(+t.pnl)}</td><td class="${cls(p)}">${pct(p)}</td></tr>`; }).join("") +
+      `</table></div></details>`;
+  }
+  return html;
+}
+
 function renderIntraday() {
   const k = data.kronos_intraday, box = $("kIntra");
   if (!k) {
