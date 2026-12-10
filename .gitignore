@@ -32,6 +32,8 @@ ema_elliott_mask.json
 *_trades.csv
 *_analysis.csv
 hf_data/
+us_data/
+us_daily/
 paper_data/
 paper_data_replay/
 # seminar strategies: copied to the VPS by scp, never published
@@ -41,3 +43,4 @@ PROJECT_HANDOFF.md
 RESULTS_31Oct2026.md
 # dashboard feed token (VPS only)
 .dashboard_token
+us_gappers/

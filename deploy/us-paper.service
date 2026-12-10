@@ -1,0 +1,13 @@
+[Unit]
+Description=US stocks paper portfolios: ML top 20, momentum top 20, SPY, QQQ (no orders - paper only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=trader
+WorkingDirectory=/home/trader/trading-strategy
+ExecStart=/home/trader/trading-strategy/.venv/bin/python us_paper.py
+# the monthly rebalance downloads ~500 stocks from Yahoo; normal days take seconds
+TimeoutStartSec=30min
+Environment=PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8

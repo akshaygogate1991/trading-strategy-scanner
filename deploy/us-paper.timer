@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the US paper portfolios every weekday after the US close (22:30 UTC = 04:00 IST next morning)
+
+[Timer]
+OnCalendar=Mon..Fri 22:30 UTC
+# retry in case Yahoo has not published the day's bar yet; a repeat run changes nothing
+OnCalendar=Mon..Fri 23:45 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

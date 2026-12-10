@@ -9,3 +9,4 @@ logzero>=1.7
 websocket-client>=1.6
 tomli>=2.0; python_version < "3.11"
 yfinance>=0.2.40
+scikit-learn==1.9.0   # same version as the laptop: us_ml_model.pkl is loaded on the VPS

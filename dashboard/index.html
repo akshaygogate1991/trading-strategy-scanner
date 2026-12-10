@@ -104,6 +104,7 @@
       <button type="button" role="tab" data-tab="main" aria-selected="true">Sensex + Momentum</button>
       <button type="button" role="tab" data-tab="kronos" aria-selected="false">Paper Trades with Kronos</button>
       <button type="button" role="tab" data-tab="gold" aria-selected="false">Gold (GOLDBEES)</button>
+      <button type="button" role="tab" data-tab="us" aria-selected="false">US stocks</button>
     </nav>
 
     <div id="tab-main">
@@ -177,6 +178,15 @@
         <div id="gold"></div>
       </section>
     </div>
+    <div id="tab-us" hidden>
+      <div class="warn">Paper only, in US dollars ($10,000 each). Backtest 2010–2026: ML top 20 16.8 % a year (worst fall −19 %),
+        momentum top 20 14.3 % (−31 %), holding SPY 14.3 % (−23 %). The ML edge is not proven, so the four run side by side.
+        Not included: INDmoney currency conversion and remittance fees, TCS above ₹10 lakh a year, US tax on dividends.</div>
+      <section class="card">
+        <div class="strat-head"><h2 style="margin:0">US stock portfolios (paper, monthly)</h2><span class="spacer"></span><span class="sub" id="usUpdated"></span></div>
+        <div id="us"></div>
+      </section>
+    </div>
   </main>
 </div>
 
@@ -223,7 +233,7 @@ $("login").addEventListener("submit", (e) => {
 });
 $("logout").onclick = () => { store.set(""); password = ""; showLogin(); };
 $("refresh").onclick = load;
-const TABS = ["main", "kronos", "gold"];
+const TABS = ["main", "kronos", "gold", "us"];
 const hashTab = () => TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "main";
 let tab = hashTab();
 function showTab(t) {
@@ -272,7 +282,7 @@ function render() {
   $("tSpotNote").textContent = live ? `at ${live.bar}${isToday ? "" : ", " + live.day}` : "";
 
   renderStrategies(live, isToday);
-  renderMonths(); renderEquity(); renderMomentum(); renderKronos(); renderGold(); renderIntraday();
+  renderMonths(); renderEquity(); renderMomentum(); renderKronos(); renderGold(); renderIntraday(); renderUS();
 }
 
 // ---- Kronos tab
@@ -410,6 +420,54 @@ function profitBookHtml(m, holdPnl, holdCost, pct) {
       `</table></div></details>`;
   }
   return html;
+}
+
+// ---- US tab: four paper portfolios side by side (dollars; rupees at today's USD/INR)
+function renderUS() {
+  const u = data.us, box = $("us");
+  if (!u) {
+    $("usUpdated").textContent = "";
+    box.innerHTML = `<div class="empty">Not started yet. The first paper buys happen at the first weekday run after the US close (04:00 IST).</div>`;
+    return;
+  }
+  $("usUpdated").textContent = `closing prices of ${u.as_of} · updated ${u.updated.slice(11)} IST`;
+  const usd = (v) => v == null ? "–" : (v < 0 ? "−" : "") + "$" + Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const usdPl = (v) => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + "$" + Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const usPx = (v) => "$" + (+v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pct = (v) => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "%";
+  const spy = u.portfolios.find((p) => p.key === "spy");
+  let html = `<div class="tiles">` + u.portfolios.map((p) => {
+    const vs = p.key === "spy" || !spy ? "" : ` · vs SPY ${pct(p.total_pct - spy.total_pct)}`;
+    return `<div class="tile"><div class="label">${esc(p.name)}</div><div class="value ${cls(p.total_pnl)}">${pct(p.total_pct)}</div>` +
+      `<div class="note">${usd(p.value)} (${usdPl(p.total_pnl)})${p.value_inr ? ` · ₹${inr.format(p.value_inr)}` : ""}${vs}</div></div>`; }).join("") + `</div>`;
+  html += `<p class="sub" style="margin:6px 0 0">Started ${u.start} with $${u.capital.toLocaleString("en-US")} each · picks from the ${u.signal_day} close` +
+    `${u.usd_inr ? ` · USD/INR ${u.usd_inr}${u.fx_start ? ` (start ${(+u.fx_start).toFixed(2)})` : ""}` : ""}</p>`;
+  if (u.months.length) {
+    html += `<h2 style="margin-top:16px">Month by month</h2><div class="scroll"><table><tr><th>Month</th>${u.portfolios.map((p) => `<th>${esc(p.name)}</th>`).join("")}<th>ML − SPY</th></tr>` +
+      [...u.months].reverse().map((r) => `<tr><td>${monthName(r.month, true)}</td>${u.portfolios.map((p) => `<td class="${cls(r[p.key])}">${pct(r[p.key])}</td>`).join("")}` +
+        `<td class="${cls(r.ml - r.spy)}">${pct(r.ml - r.spy)}</td></tr>`).join("") + `</table></div>`;
+  }
+  for (const p of u.portfolios.filter((x) => x.key === "ml" || x.key === "mom")) {
+    const cost = p.holdings.reduce((a, h) => a + h.value - h.pnl, 0), pl = p.holdings.reduce((a, h) => a + h.pnl, 0);
+    html += `<details style="margin-top:12px"${p.key === "ml" ? " open" : ""}><summary><b>${esc(p.name)}</b> <span class="sub">· ${p.holdings.length} stocks · ${usdPl(pl)} (${pct(cost ? pl / cost * 100 : null)})</span></summary>` +
+      `<div class="scroll"><table><tr><th class="l">Stock</th><th>Shares</th><th>Bought on</th><th>Buy price</th><th>Last price</th><th>Value</th><th>P&amp;L</th><th>P&amp;L %</th></tr>` +
+      p.holdings.map((h) => `<tr><td class="l">${esc(h.ticker)}</td><td>${(+h.qty).toFixed(3)}</td><td>${h.entry_day}</td><td>${usPx(h.entry_px)}</td><td>${usPx(h.last_px)}</td><td>${usd(h.value)}</td><td class="${cls(h.pnl)}">${usdPl(h.pnl)}</td><td class="${cls(h.pnl_pct)}">${pct(h.pnl_pct)}</td></tr>`).join("") +
+      `</table></div></details>`;
+  }
+  const sells = (u.trades || []).filter((t) => t.side === "SELL" && t.pnl !== "");
+  if (sells.length) {
+    const byP = (k) => sells.filter((t) => t.portfolio === k).reduce((a, t) => a + +t.pnl, 0);
+    html += `<p class="sub" style="margin:10px 0 0">Booked profit from stocks sold: ML ${usdPl(byP("ml"))} · Momentum ${usdPl(byP("mom"))}</p>`;
+  }
+  const tr = (u.trades || []).slice().reverse();
+  if (tr.length) {
+    html += `<details style="margin-top:12px"><summary class="sub">Paper buys and sells (${tr.length})</summary><div class="scroll"><table><tr><th>Date</th><th class="l">Portfolio</th><th class="l">Stock</th><th class="l">Side</th><th>Shares</th><th>Price</th><th>Value</th><th>P&amp;L (sells)</th></tr>` +
+      tr.map((t) => `<tr><td>${t.day}</td><td class="l">${esc((u.portfolios.find((p) => p.key === t.portfolio) || {}).name || t.portfolio)}</td><td class="l">${esc(t.ticker)}</td><td class="l">${esc(t.side)}</td><td>${(+t.qty).toFixed(3)}</td><td>${usPx(t.price)}</td><td>${usd(+t.value)}</td><td class="${cls(+t.pnl)}">${t.pnl === "" ? "–" : usdPl(+t.pnl)}</td></tr>`).join("") + `</table></div></details>`;
+  }
+  const age = u.model_trained ? (Date.now() - new Date(u.model_trained)) / 86400000 : 0;
+  if (age > 400) html += `<div class="warn" style="margin:12px 0 0">The ML model is ${Math.round(age)} days old (trained ${u.model_trained}). On the laptop run <code>python us_ml_model.py</code>, then push.</div>`;
+  html += `<p class="sub" style="margin:10px 0 0">${esc(u.rule)} Model trained ${u.model_trained}; S&amp;P 500 list of ${u.members_as_of}.</p>`;
+  box.innerHTML = html;
 }
 
 function renderIntraday() {
