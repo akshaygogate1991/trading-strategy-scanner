@@ -194,13 +194,12 @@
         and type the prices you actually got; this page never sends anything to a broker.</div>
       <section class="card">
         <div class="strat-head"><h2 style="margin:0">My momentum (real money)</h2><span class="spacer"></span><span class="sub" id="realUpdated"></span></div>
-        <p class="sub" style="margin:0 0 6px">My capital (₹). Quantities are the paper portfolio scaled down: paper ₹5,00,000, so ₹50,000 = 1/10 of each.</p>
-        <input id="realCap" class="rin" type="number" inputmode="numeric" min="0" step="1000" placeholder="e.g. 50000" style="width:160px">
+        <p class="sub" style="margin:0 0 6px">My capital (₹), split equally over the 20 momentum stocks.</p>
+        <input id="realCap" class="rin" type="number" inputmode="numeric" min="0" step="1000" placeholder="50000" style="width:160px">
         <button type="button" id="realCapSave">Save</button> <span id="realMsg" class="sub"></span>
         <div id="realTiles" style="margin-top:12px"></div>
       </section>
-      <section class="card"><h2 style="margin-top:0">Action needed</h2><div id="realAction"></div></section>
-      <section class="card"><h2 style="margin-top:0">My holdings</h2><div id="realHold"></div></section>
+      <section class="card"><h2 style="margin-top:0">My momentum stocks</h2><div id="realMain"></div></section>
       <section class="card"><h2 style="margin-top:0">Sold (booked profit)</h2><div id="realSold"></div></section>
     </div>
   </main>
@@ -438,18 +437,21 @@ function profitBookHtml(m, holdPnl, holdCost, pct) {
   return html;
 }
 
-// ---- My momentum (real money) tab. The user places the momentum orders by hand and types the
-// prices they got. Quantities = the paper portfolio's quantities x (my capital / paper capital),
-// at least 1 share. "Action needed" compares my open holdings with the paper holdings: stocks the
-// paper portfolio no longer holds -> sell; stocks it holds that I don't -> buy. The record is saved
-// on the VPS (POST /api/data -> dashboard_api.py, which checks every field); it never reaches a broker.
+// ---- My momentum (real money) tab. One table of the current momentum stocks: each row says how many
+// shares to buy for my capital (capital / 20 per stock at the last price, rounded down, at least 1 share),
+// takes the price I actually got, then shows profit. Stocks the paper portfolio has sold show at the top
+// as SELL rows. The record is saved on the VPS (POST /api/data -> dashboard_api.py, real_data/); it never
+// reaches a broker.
+const REAL_N = 20, REAL_DEFAULT_CAP = 50000;
 let realDoc = null;
 // The 15 s refresh must not wipe a price being typed: hold still while an input here has focus
 // or a price box is filled in.
 const realBusy = () => (document.activeElement && document.activeElement.matches("#tab-real input")) ||
-  [...document.querySelectorAll('#realAction input[data-f="px"]')].some((i) => i.value);
+  [...document.querySelectorAll('#realMain input[data-f="px"]')].some((i) => i.value);
 const todayIst = () => istNow().date;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const posNum = (v) => { const x = +v; return v !== "" && isFinite(x) && x > 0 ? x : null; };
+const realCapNow = () => posNum($("realCap").value) || (realDoc && realDoc.capital) || REAL_DEFAULT_CAP;
 function realMsg(t, bad) { $("realMsg").textContent = t; $("realMsg").className = bad ? "neg" : "sub"; }
 async function realSave(doc, okText) {
   realMsg("Saving…");
@@ -462,9 +464,13 @@ async function realSave(doc, okText) {
     renderReal(true); realMsg(okText || "Saved");
   } catch (e) { realMsg(`Not saved: ${e.message}`, true); }
 }
-function realEdit(fn, okText) { const doc = JSON.parse(JSON.stringify(realDoc)); fn(doc); return realSave(doc, okText); }
-const posNum = (v) => { const x = +v; return v !== "" && isFinite(x) && x > 0 ? x : null; };
+function realEdit(fn, okText) {
+  const doc = JSON.parse(JSON.stringify(realDoc));
+  if (!doc.capital) doc.capital = realCapNow();          // the first buy also saves the capital shown
+  fn(doc); return realSave(doc, okText);
+}
 
+$("realCap").addEventListener("input", () => renderReal(true, true));
 $("realCapSave").onclick = () => {
   const c = posNum($("realCap").value);
   if (!c) return realMsg("Type an amount first", true);
@@ -483,7 +489,7 @@ $("tab-real").addEventListener("click", (e) => {
     if (!price || !day) return realMsg(`${t}: type sell price and date`, true);
     realEdit((d) => { const p = d.positions.find((x) => x.id === id); if (p) { p.sell_px = price; p.sell_day = day; } }, `${t} sale saved`);
   } else if (b.dataset.act === "del") {
-    if (!confirm(`Delete ${t} from your holdings? Use this only to fix a typing mistake.`)) return;
+    if (!confirm(`Delete your ${t} buy? Use this only to fix a typing mistake.`)) return;
     realEdit((d) => { d.positions = d.positions.filter((x) => x.id !== id); }, `${t} removed`);
   } else if (b.dataset.act === "unsell") {
     if (!confirm(`Undo the sale of ${t}? It goes back to your holdings.`)) return;
@@ -491,81 +497,72 @@ $("tab-real").addEventListener("click", (e) => {
   }
 });
 
-function renderReal(force) {
+function renderReal(force, capChanged) {
   if (!data) return;
   if (!force && realDoc && realBusy()) return;
   realDoc = data.real || { capital: null, positions: [] };
-  const m = data.momentum, cap = realDoc.capital;
-  if (document.activeElement !== $("realCap")) $("realCap").value = cap || "";
+  const m = data.momentum;
+  if (document.activeElement !== $("realCap") && !$("realCap").value) $("realCap").value = realDoc.capital || REAL_DEFAULT_CAP;
+  const cap = realCapNow(), per = cap / REAL_N;
   $("realUpdated").textContent = m ? `prices: ${m.live ? "live, " + m.updated.slice(11) + " IST" : "close of " + m.as_of}` : "";
   const pct = (v) => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "%";
-  const last = {}; (m ? m.holdings : []).forEach((h) => { last[h.ticker] = h.last_px; });
+  const holdings = m ? m.holdings.slice().sort((a, b) => a.ticker.localeCompare(b.ticker)) : [];
+  const last = {}; holdings.forEach((h) => { last[h.ticker] = h.last_px; });
   const open = realDoc.positions.filter((p) => p.sell_px == null);
   const sold = realDoc.positions.filter((p) => p.sell_px != null);
+  const paper = new Set(holdings.map((h) => h.ticker));
+  const paperSell = {}; ((m && m.trades) || []).forEach((t) => { if (t.side === "SELL") paperSell[t.ticker] = t; });
 
-  // Tiles: invested, value, open / booked / total profit
+  // Totals
   const cost = open.reduce((a, p) => a + p.qty * p.buy_px, 0);
   const value = open.reduce((a, p) => a + p.qty * (last[p.ticker] ?? p.buy_px), 0);
   const openPnl = value - cost;
   const booked = sold.reduce((a, p) => a + p.qty * (p.sell_px - p.buy_px), 0);
   const soldCost = sold.reduce((a, p) => a + p.qty * p.buy_px, 0);
   const tile = (l, v, c, n) => `<div class="tile"><div class="label">${l}</div><div class="value ${c}">${v}</div><div class="note">${n}</div></div>`;
-  $("realTiles").innerHTML = realDoc.positions.length ? `<div class="tiles">` +
-    tile("Invested now", "₹" + inr.format(cost), "", `${open.length} stocks held`) +
-    tile("Value now", "₹" + inr.format(value), "", "at the last price") +
-    tile("Open profit", money(openPnl), cls(openPnl), pct(cost ? openPnl / cost * 100 : null)) +
+  $("realTiles").innerHTML = `<div class="tiles">` +
+    tile("Per stock", "₹" + inr.format(per), "", `₹${inr.format(cap)} ÷ ${REAL_N}`) +
+    tile("Invested now", "₹" + inr.format(cost), "", `${open.length} of ${holdings.length} stocks bought`) +
+    tile("Open profit", money(openPnl), cls(openPnl), `${pct(cost ? openPnl / cost * 100 : null)} · value ₹${inr.format(value)}`) +
     tile("Booked profit", money(booked), cls(booked), `${sold.length} sold · ${pct(soldCost ? booked / soldCost * 100 : null)}`) +
-    tile("Total profit", money(openPnl + booked), cls(openPnl + booked), cap ? `${pct((openPnl + booked) / cap * 100)} of ₹${inr.format(cap)}` : "") + `</div>` : "";
+    tile("Total profit", money(openPnl + booked), cls(openPnl + booked), `${pct((openPnl + booked) / cap * 100)} of ₹${inr.format(cap)}`) + `</div>`;
 
-  // Action needed
-  const act = $("realAction"), typed = {};   // keep prices typed in other rows when one row is saved
-  act.querySelectorAll("tr").forEach((tr) => { const k = tr.querySelector("button[data-t]");
-    if (k) tr.querySelectorAll("input[data-f]").forEach((i) => { typed[k.dataset.t + "|" + i.dataset.f] = i.value; }); });
-  if (!m || !m.holdings.length) act.innerHTML = `<div class="empty">The momentum paper portfolio has no stocks yet.</div>`;
-  else if (!cap) act.innerHTML = `<div class="empty">Type your capital above and press Save.</div>`;
+  // Main table: SELL rows first, then one row per current momentum stock
+  const main = $("realMain"), typed = {};     // keep prices typed in other rows when one row is saved
+  main.querySelectorAll("tr[data-k]").forEach((tr) => tr.querySelectorAll("input[data-f]").forEach((i) => { typed[tr.dataset.k + "|" + i.dataset.f] = i.value; }));
+  if (!holdings.length) { main.innerHTML = `<div class="empty">The momentum paper portfolio has no stocks yet.</div>`; }
   else {
-    const ratio = cap / m.capital, paper = new Set(m.holdings.map((h) => h.ticker)), mine = new Set(open.map((p) => p.ticker));
-    const paperSell = {}; (m.trades || []).forEach((t) => { if (t.side === "SELL") paperSell[t.ticker] = t; });
-    const sells = open.filter((p) => !paper.has(p.ticker));
-    const buys = m.holdings.filter((h) => !mine.has(h.ticker)).sort((a, b) => a.ticker.localeCompare(b.ticker));
     const dayIn = `<input class="rin" data-f="day" type="date" value="${todayIst()}" style="width:140px">`;
-    const pxIn = (ph) => `<input class="rin" data-f="px" type="number" inputmode="decimal" min="0" step="0.05" placeholder="${ph}">`;
-    let h = "";
-    if (sells.length) {
-      h += `<h3 style="margin:4px 0;font-size:15px">Sell these (the paper portfolio sold them)</h3><div class="scroll"><table>` +
-        `<tr><th class="l">Stock</th><th>Qty</th><th>Bought at</th><th>Paper sold at</th><th class="l">My sell price</th><th class="l">Date</th><th></th></tr>` +
-        sells.map((p) => { const ps = paperSell[p.ticker];
-          return `<tr><td class="l neg">${esc(p.ticker)}</td><td>${p.qty}</td><td>${px.format(p.buy_px)}</td>` +
-            `<td>${ps ? px.format(+ps.price) + " (" + ps.day + ")" : "–"}</td><td class="l">${pxIn("price")}</td><td class="l">${dayIn}</td>` +
-            `<td><button type="button" data-act="sell" data-id="${esc(p.id)}" data-t="${esc(p.ticker)}">Save sale</button></td></tr>`; }).join("") + `</table></div>`;
-    }
-    if (buys.length) {
-      const est = buys.reduce((a, b) => a + Math.max(1, Math.round(b.qty * ratio)) * b.last_px, 0);
-      h += `<h3 style="margin:${sells.length ? 16 : 4}px 0 4px;font-size:15px">Buy these (${buys.length} stock${buys.length === 1 ? "" : "s"}, about ₹${inr.format(est)})</h3><div class="scroll"><table>` +
-        `<tr><th class="l">Stock</th><th>Paper qty</th><th>Last price</th><th class="l">My qty</th><th>About</th><th class="l">My buy price</th><th class="l">Date</th><th></th></tr>` +
-        buys.map((b) => { const q = Math.max(1, Math.round(b.qty * ratio));
-          return `<tr><td class="l pos">${esc(b.ticker)}</td><td>${b.qty}</td><td>${px.format(b.last_px)}</td>` +
-            `<td class="l"><input class="rin" data-f="qty" type="number" inputmode="numeric" min="1" step="1" value="${q}" style="width:70px"></td>` +
-            `<td>₹${inr.format(q * b.last_px)}</td><td class="l">${pxIn("price")}</td><td class="l">${dayIn}</td>` +
-            `<td><button type="button" data-act="buy" data-t="${esc(b.ticker)}">Save buy</button></td></tr>`; }).join("") + `</table></div>`;
-    }
-    act.innerHTML = h ? h + `<p class="sub" style="margin:8px 0 0">Place delivery (CNC) orders in your broker app, sell first, then type the average price from the broker's trade book and press Save. ` +
-      `My qty = paper qty × ${ratio.toFixed(3)} (your ₹${inr.format(cap)} ÷ paper ₹${inr.format(m.capital)}), at least 1.</p>`
-      : `<div class="empty">Nothing to do. Your stocks match the paper portfolio. New actions appear here after the paper rebalance on the first trading day of next month.</div>`;
+    const pxIn = `<input class="rin" data-f="px" type="number" inputmode="decimal" min="0" step="0.05" placeholder="price">`;
+    const sells = open.filter((p) => !paper.has(p.ticker));
+    let rows = sells.map((p) => { const ps = paperSell[p.ticker];
+      return `<tr data-k="s-${esc(p.id)}"><td class="l neg"><b>SELL</b> ${esc(p.ticker)}</td><td>${ps ? px.format(+ps.price) : "–"}</td><td>${p.qty}</td><td>₹${inr.format(p.qty * p.buy_px)}</td>` +
+        `<td class="l">${pxIn}</td><td class="l">${dayIn}</td><td><button type="button" data-act="sell" data-id="${esc(p.id)}" data-t="${esc(p.ticker)}">Save sale</button></td>` +
+        `<td class="l sub">paper sold it${ps ? " on " + ps.day : ""}; bought at ${px.format(p.buy_px)}</td></tr>`; }).join("");
+    let toBuy = 0;
+    rows += holdings.map((h) => {
+      const mine = open.filter((p) => p.ticker === h.ticker);
+      if (mine.length) return mine.map((p) => { const v = p.qty * h.last_px, c = p.qty * p.buy_px, pl = v - c;
+        return `<tr><td class="l">${esc(h.ticker)}</td><td>${px.format(h.last_px)}</td><td>${p.qty}</td><td>₹${inr.format(c)}</td>` +
+          `<td class="l">${px.format(p.buy_px)}</td><td class="l">${p.buy_day}</td>` +
+          `<td><button type="button" data-act="del" data-id="${esc(p.id)}" data-t="${esc(h.ticker)}" title="Delete (typing mistake)">✕</button></td>` +
+          `<td class="l"><span class="pos">Bought ✓</span> <span class="${cls(pl)}">${money(pl)} (${pct(pl / c * 100)})</span></td></tr>`; }).join("");
+      const q = Math.max(1, Math.floor(per / h.last_px)); toBuy += q * h.last_px;
+      return `<tr data-k="b-${esc(h.ticker)}"><td class="l">${esc(h.ticker)}</td><td>${px.format(h.last_px)}</td>` +
+        `<td><input class="rin" data-f="qty" type="number" inputmode="numeric" min="1" step="1" value="${q}" style="width:64px"></td><td>₹${inr.format(q * h.last_px)}</td>` +
+        `<td class="l">${pxIn}</td><td class="l">${dayIn}</td><td><button type="button" data-act="buy" data-t="${esc(h.ticker)}">Save buy</button></td>` +
+        `<td class="l sub">not bought yet</td></tr>`; }).join("");
+    main.innerHTML = `<div class="scroll"><table><tr><th class="l">Stock</th><th>Last price</th><th>Qty</th><th>Amount</th><th class="l">My price</th><th class="l">Date</th><th></th><th class="l">Status / P&amp;L</th></tr>` +
+      rows + `</table></div>` +
+      `<p class="sub" style="margin:8px 0 0">Qty = ₹${inr.format(per)} ÷ last price, rounded down, at least 1 share. ` +
+      (toBuy ? `Still to buy: about ₹${inr.format(toBuy)}. ` : "") +
+      `Buy with delivery (CNC) orders, then type the average price from your broker's trade book and press Save. ` +
+      `${sells.length ? "Sell the red rows first. " : ""}After each monthly rebalance (first trading day of the month), sold stocks turn red here and new ones show as not bought yet.</p>`;
+    // restore typed values; quantities are recalculated instead when the capital was just changed
+    main.querySelectorAll("tr[data-k]").forEach((tr) => tr.querySelectorAll("input[data-f]").forEach((i) => {
+      const v = typed[tr.dataset.k + "|" + i.dataset.f];
+      if (v != null && !(capChanged && i.dataset.f === "qty")) i.value = v; }));
   }
-
-  act.querySelectorAll("tr").forEach((tr) => { const k = tr.querySelector("button[data-t]");
-    if (k) tr.querySelectorAll("input[data-f]").forEach((i) => { const v = typed[k.dataset.t + "|" + i.dataset.f]; if (v != null) i.value = v; }); });
-
-  // My holdings
-  $("realHold").innerHTML = open.length ? `<div class="scroll"><table><tr><th class="l">Stock</th><th>Qty</th><th>Bought on</th><th>Buy price</th><th>Cost</th><th>Last price</th><th>Value</th><th>P&amp;L</th><th>P&amp;L %</th><th></th></tr>` +
-    open.slice().sort((a, b) => a.ticker.localeCompare(b.ticker)).map((p) => { const lp = last[p.ticker], c = p.qty * p.buy_px, v = lp == null ? null : p.qty * lp, pl = v == null ? null : v - c;
-      return `<tr><td class="l">${esc(p.ticker)}</td><td>${p.qty}</td><td>${p.buy_day}</td><td>${px.format(p.buy_px)}</td><td>₹${inr.format(c)}</td><td>${lp == null ? "–" : px.format(lp)}</td>` +
-        `<td>${v == null ? "–" : "₹" + inr.format(v)}</td><td class="${cls(pl)}">${pl == null ? "–" : money(pl)}</td><td class="${cls(pl)}">${pl == null ? "–" : pct(pl / c * 100)}</td>` +
-        `<td><button type="button" data-act="del" data-id="${esc(p.id)}" data-t="${esc(p.ticker)}" title="Delete (typing mistake)">✕</button></td></tr>`; }).join("") +
-    `<tr><th class="l">Total</th><th></th><th></th><th></th><th>₹${inr.format(cost)}</th><th></th><th>₹${inr.format(value)}</th><th class="${cls(openPnl)}">${money(openPnl)}</th><th class="${cls(openPnl)}">${pct(cost ? openPnl / cost * 100 : null)}</th><th></th></tr></table></div>` +
-    `<p class="sub" style="margin:6px 0 0">Last price = the paper portfolio's price; a stock the paper portfolio no longer holds shows its buy price in the totals until you sell it.</p>`
-    : `<div class="empty">No real holdings saved yet.</div>`;
 
   // Sold
   $("realSold").innerHTML = sold.length ? `<div class="scroll"><table><tr><th class="l">Stock</th><th>Qty</th><th>Bought on</th><th>Buy price</th><th>Sold on</th><th>Sell price</th><th>Profit</th><th>%</th><th></th></tr>` +
