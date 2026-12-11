@@ -5,11 +5,14 @@ monthly momentum paper portfolio (momentum.json, momentum_trades.csv) and the go
 holding next to it (gold.json, gold_trades.csv), and the US stock paper portfolios
 (us.json, us_trades.csv).
 
-Serves ONE endpoint, GET /api/dashboard, and only with the right token:
+Serves ONE endpoint, /api/dashboard, and only with the right token:
     Authorization: Bearer <token>
 The token is read from the file .dashboard_token next to this script (git-ignored,
-chmod 600) or from the DASH_TOKEN environment variable. Nothing here can trade or
-change any file; it only reads paper_data/.
+chmod 600) or from the DASH_TOKEN environment variable.
+  GET   reads paper_data/ (never changes it).
+  POST  saves the user's own real-money momentum record, paper_data/real_momentum.json,
+        and nothing else. The body is checked field by field; the previous version is kept
+        as real_momentum.prev.json. Nothing here can trade.
 
 It listens on 127.0.0.1 only. Caddy (deploy/Caddyfile) puts HTTPS in front of it,
 and the Vercel function is the only caller.
@@ -22,6 +25,7 @@ import csv
 import hmac
 import json
 import os
+import re
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -83,7 +87,60 @@ def build(data_dir):
         us["trades"] = read_csv(os.path.join(data_dir, "us_trades.csv"))
     return dict(live=read_json(os.path.join(data_dir, "live.json")), trades=trades[-500:], daily=daily,
                 monthly=monthly, total=round(sum(r["net"] or 0.0 for r in daily), 2), momentum=momentum, gold=gold,
-                kronos=kronos(data_dir, trades), kronos_intraday=intraday, us=us)
+                kronos=kronos(data_dir, trades), kronos_intraday=intraday, us=us,
+                real=read_json(os.path.join(data_dir, REAL_FILE)) or dict(capital=None, positions=[]))
+
+
+# ---- the user's real-money momentum record (typed in on the dashboard)
+REAL_FILE = "real_momentum.json"
+DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TICKER = re.compile(r"^[A-Z0-9&-]{1,20}$")
+
+
+def clean_real(doc):
+    """Return a checked copy of the posted record, or raise ValueError."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("positions"), list) or len(doc["positions"]) > 1000:
+        raise ValueError("bad record")
+
+    def price(x, may_be_none=False):
+        if x is None and may_be_none:
+            return None
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 < x < 10_000_000:
+            raise ValueError("bad price")
+        return round(float(x), 2)
+
+    def day(x, may_be_none=False):
+        if x is None and may_be_none:
+            return None
+        if not isinstance(x, str) or not DAY.match(x):
+            raise ValueError("bad date")
+        return x
+
+    cap = doc.get("capital")
+    out = dict(capital=None if cap is None else price(cap), positions=[])
+    for p in doc["positions"]:
+        if not isinstance(p, dict) or not isinstance(p.get("ticker"), str) or not TICKER.match(p["ticker"]):
+            raise ValueError("bad stock")
+        q = p.get("qty")
+        if isinstance(q, bool) or not isinstance(q, int) or not 0 < q <= 1_000_000:
+            raise ValueError("bad qty")
+        r = dict(id=str(p.get("id", ""))[:40], ticker=p["ticker"], qty=q, buy_day=day(p.get("buy_day")),
+                 buy_px=price(p.get("buy_px")), sell_day=day(p.get("sell_day"), True),
+                 sell_px=price(p.get("sell_px"), True))
+        if (r["sell_day"] is None) != (r["sell_px"] is None):
+            raise ValueError("sell date and price go together")
+        out["positions"].append(r)
+    return out
+
+
+def save_real(data_dir, doc):
+    path = os.path.join(data_dir, REAL_FILE)
+    if os.path.exists(path):
+        os.replace(path, os.path.join(data_dir, "real_momentum.prev.json"))
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1)
+    os.replace(tmp, path)
 
 
 def kronos(data_dir, trades):
@@ -150,6 +207,22 @@ def make_handler(token, data_dir):
             if not hmac.compare_digest(given.encode(), token.encode()):
                 return self._send(401, {"error": "unauthorized"})
             self._send(200, build(data_dir))
+
+        def do_POST(self):                      # saves the real-money record only (see clean_real)
+            if self.path.split("?")[0] != "/api/dashboard":
+                return self._send(404, {"error": "not found"})
+            given = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+            if not hmac.compare_digest(given.encode(), token.encode()):
+                return self._send(401, {"error": "unauthorized"})
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                if not 0 < n <= 200_000:
+                    raise ValueError("body too large or empty")
+                doc = clean_real(json.loads(self.rfile.read(n)))
+            except ValueError as e:              # json errors are ValueErrors too
+                return self._send(400, {"error": str(e)})
+            save_real(data_dir, doc)
+            self._send(200, {"ok": True, "real": doc})
 
         def log_message(self, fmt, *args):      # no request logs (they would include IPs only, but keep quiet)
             pass
