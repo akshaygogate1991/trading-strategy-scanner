@@ -1,5 +1,5 @@
 [Unit]
-Description=Read-only JSON feed of paper trades for the web dashboard
+Description=JSON feed of paper trades for the web dashboard (+ saves the real-money momentum record)
 After=network-online.target
 
 [Service]
@@ -9,9 +9,11 @@ WorkingDirectory=/home/trader/trading-strategy
 ExecStart=/usr/bin/python3 dashboard_api.py --host 127.0.0.1 --port 8787
 Restart=always
 RestartSec=10
-# read-only: it may not write anywhere
+# read-only everywhere except real_data/ (the user's real-money momentum record).
+# The leading '-' lets the service start even if that folder does not exist yet.
 ProtectSystem=strict
 ProtectHome=read-only
+ReadWritePaths=-/home/trader/trading-strategy/real_data
 NoNewPrivileges=true
 PrivateTmp=true
 

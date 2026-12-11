@@ -10,8 +10,8 @@ Serves ONE endpoint, /api/dashboard, and only with the right token:
 The token is read from the file .dashboard_token next to this script (git-ignored,
 chmod 600) or from the DASH_TOKEN environment variable.
   GET   reads paper_data/ (never changes it).
-  POST  saves the user's own real-money momentum record, paper_data/real_momentum.json,
-        and nothing else. The body is checked field by field; the previous version is kept
+  POST  saves the user's own real-money momentum record, real_data/real_momentum.json,
+        and nothing else (real_data/ is the only folder systemd lets this service write). The body is checked field by field; the previous version is kept
         as real_momentum.prev.json. Nothing here can trade.
 
 It listens on 127.0.0.1 only. Caddy (deploy/Caddyfile) puts HTTPS in front of it,
@@ -88,10 +88,11 @@ def build(data_dir):
     return dict(live=read_json(os.path.join(data_dir, "live.json")), trades=trades[-500:], daily=daily,
                 monthly=monthly, total=round(sum(r["net"] or 0.0 for r in daily), 2), momentum=momentum, gold=gold,
                 kronos=kronos(data_dir, trades), kronos_intraday=intraday, us=us,
-                real=read_json(os.path.join(data_dir, REAL_FILE)) or dict(capital=None, positions=[]))
+                real=read_json(os.path.join(REAL_DIR, REAL_FILE)) or dict(capital=None, positions=[]))
 
 
 # ---- the user's real-money momentum record (typed in on the dashboard)
+REAL_DIR = os.path.join(HERE, "real_data")     # --real-dir changes it (local tests)
 REAL_FILE = "real_momentum.json"
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TICKER = re.compile(r"^[A-Z0-9&-]{1,20}$")
@@ -133,10 +134,11 @@ def clean_real(doc):
     return out
 
 
-def save_real(data_dir, doc):
-    path = os.path.join(data_dir, REAL_FILE)
+def save_real(doc):
+    os.makedirs(REAL_DIR, exist_ok=True)
+    path = os.path.join(REAL_DIR, REAL_FILE)
     if os.path.exists(path):
-        os.replace(path, os.path.join(data_dir, "real_momentum.prev.json"))
+        os.replace(path, os.path.join(REAL_DIR, "real_momentum.prev.json"))
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=1)
@@ -221,7 +223,10 @@ def make_handler(token, data_dir):
                 doc = clean_real(json.loads(self.rfile.read(n)))
             except ValueError as e:              # json errors are ValueErrors too
                 return self._send(400, {"error": str(e)})
-            save_real(data_dir, doc)
+            try:
+                save_real(doc)
+            except OSError as e:
+                return self._send(500, {"error": f"could not write the file on the VPS ({e.strerror})"})
             self._send(200, {"ok": True, "real": doc})
 
         def log_message(self, fmt, *args):      # no request logs (they would include IPs only, but keep quiet)
@@ -231,11 +236,14 @@ def make_handler(token, data_dir):
 
 
 def main():
+    global REAL_DIR
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=os.path.join(HERE, "paper_data"))
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--real-dir", default=REAL_DIR)
     a = ap.parse_args()
+    REAL_DIR = a.real_dir
     data_dir = a.data if os.path.isabs(a.data) else os.path.join(HERE, a.data)
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(load_token(), data_dir))
     print(f"dashboard feed on http://{a.host}:{a.port}/api/dashboard (data: {data_dir})", flush=True)
