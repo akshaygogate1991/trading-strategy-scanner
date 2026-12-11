@@ -56,6 +56,7 @@
   .strat-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin-bottom: 6px; }
   .strat-head b { font-size: 14px; }
   .empty { color: var(--muted); padding: 6px 0; }
+  .rt td, .rt th { padding-left: 5px; padding-right: 5px; }
   .rin { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); width: 100px; }
   .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
   .grid2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
@@ -533,26 +534,26 @@ function renderReal(force, capChanged) {
   if (!holdings.length) { main.innerHTML = `<div class="empty">The momentum paper portfolio has no stocks yet.</div>`; }
   else {
     const dayIn = `<input class="rin" data-f="day" type="date" value="${todayIst()}" style="width:140px">`;
-    const pxIn = `<input class="rin" data-f="px" type="number" inputmode="decimal" min="0" step="0.05" placeholder="price">`;
+    const pxIn = `<input class="rin" data-f="px" type="number" inputmode="decimal" min="0" step="0.05" placeholder="price" style="width:78px">`;
+    const cellBox = (a, b) => `<td class="l"><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${a}${b}</div></td>`;
     const sells = open.filter((p) => !paper.has(p.ticker));
     let rows = sells.map((p) => { const ps = paperSell[p.ticker];
-      return `<tr data-k="s-${esc(p.id)}"><td class="l neg"><b>SELL</b> ${esc(p.ticker)}</td><td>${ps ? px.format(+ps.price) : "–"}</td><td>${p.qty}</td><td>₹${inr.format(p.qty * p.buy_px)}</td>` +
-        `<td class="l">${pxIn}</td><td class="l">${dayIn}</td><td><button type="button" data-act="sell" data-id="${esc(p.id)}" data-t="${esc(p.ticker)}">Save sale</button></td>` +
-        `<td class="l sub">paper sold it${ps ? " on " + ps.day : ""}; bought at ${px.format(p.buy_px)}</td></tr>`; }).join("");
+      return `<tr data-k="s-${esc(p.id)}"><td class="l neg"><b>SELL</b> ${esc(p.ticker)}</td><td>${ps ? px.format(+ps.price) : "–"}</td><td>${p.qty}</td>` +
+        cellBox(pxIn, `<button type="button" data-act="sell" data-id="${esc(p.id)}" data-t="${esc(p.ticker)}">Save sale</button>`) +
+        `<td class="l sub">paper sold it${ps ? " on " + ps.day : ""}; bought at ${px.format(p.buy_px)}</td><td class="l">${dayIn}</td></tr>`; }).join("");
     let toBuy = 0;
     rows += holdings.map((h) => {
       const mine = open.filter((p) => p.ticker === h.ticker);
       if (mine.length) return mine.map((p) => { const v = p.qty * h.last_px, c = p.qty * p.buy_px, pl = v - c;
-        return `<tr><td class="l">${esc(h.ticker)}</td><td>${px.format(h.last_px)}</td><td>${p.qty}</td><td>₹${inr.format(c)}</td>` +
-          `<td class="l">${px.format(p.buy_px)}</td><td class="l">${p.buy_day}</td>` +
-          `<td><button type="button" data-act="del" data-id="${esc(p.id)}" data-t="${esc(h.ticker)}" title="Delete (typing mistake)">✕</button></td>` +
-          `<td class="l"><span class="pos">Bought ✓</span> <span class="${cls(pl)}">${money(pl)} (${pct(pl / c * 100)})</span></td></tr>`; }).join("");
+        return `<tr><td class="l">${esc(h.ticker)}</td><td>${px.format(h.last_px)}</td><td>${p.qty}</td>` +
+          cellBox(`<b>${px.format(p.buy_px)}</b>`, `<button type="button" data-act="del" data-id="${esc(p.id)}" data-t="${esc(h.ticker)}" title="Delete (typing mistake)">✕</button>`) +
+          `<td class="l"><span class="pos">Bought ✓</span> <span class="${cls(pl)}">${money(pl)} (${pct(pl / c * 100)})</span></td><td class="l">${p.buy_day}</td></tr>`; }).join("");
       const q = Math.max(1, Math.floor(per / h.last_px)); toBuy += q * h.last_px;
       return `<tr data-k="b-${esc(h.ticker)}"><td class="l">${esc(h.ticker)}</td><td>${px.format(h.last_px)}</td>` +
-        `<td><input class="rin" data-f="qty" type="number" inputmode="numeric" min="1" step="1" value="${q}" style="width:64px"></td><td>₹${inr.format(q * h.last_px)}</td>` +
-        `<td class="l">${pxIn}</td><td class="l">${dayIn}</td><td><button type="button" data-act="buy" data-t="${esc(h.ticker)}">Save buy</button></td>` +
-        `<td class="l sub">not bought yet</td></tr>`; }).join("");
-    main.innerHTML = `<div class="scroll"><table><tr><th class="l">Stock</th><th>Last price</th><th>Qty</th><th>Amount</th><th class="l">My price</th><th class="l">Date</th><th></th><th class="l">Status / P&amp;L</th></tr>` +
+        `<td><input class="rin" data-f="qty" type="number" inputmode="numeric" min="1" step="1" value="${q}" style="width:56px"></td>` +
+        cellBox(pxIn, `<button type="button" data-act="buy" data-t="${esc(h.ticker)}">Save buy</button>`) +
+        `<td class="l sub">not bought yet</td><td class="l">${dayIn}</td></tr>`; }).join("");
+    main.innerHTML = `<div class="scroll"><table class="rt"><tr><th class="l">Stock</th><th>Last</th><th>Qty</th><th class="l">My price</th><th class="l">Status / P&amp;L</th><th class="l">Date</th></tr>` +
       rows + `</table></div>` +
       `<p class="sub" style="margin:8px 0 0">Qty = ₹${inr.format(per)} ÷ last price, rounded down, at least 1 share. ` +
       (toBuy ? `Still to buy: about ₹${inr.format(toBuy)}. ` : "") +
